@@ -1,6 +1,6 @@
 # WARP Configuration Generator
 
-[Русский](README_ru.md) | **English**
+[Русский](README.md) | **English**
 
 ![WARP Generator screenshot](.github/assets/screenshot.png)
 
@@ -79,8 +79,11 @@ npm install
 npm run dev          # dev server on :3000
 npm run build        # production build
 npm run start        # serve production build
-npm run lint
+npm run typecheck
+npm test
 ```
+
+Custom endpoints, rate limiting and other environment variables: [docs/CONFIGURATION.md](docs/CONFIGURATION.md). Exit through your own foreign server: [docs/WARP-ON-VPS.md](docs/WARP-ON-VPS.md).
 
 ## ⚙️ Generator Options and API
 
@@ -94,7 +97,7 @@ The generator exposes the same options in the UI and in `POST /api/generate`:
 | IPv6 | Enabled by default. Disabling it removes IPv6 from the interface address, DNS list, and the default all-sites `AllowedIPs`. |
 | Exclude LAN | Available only in **All sites** mode. It replaces the default routes with public address ranges so private/reserved LAN ranges stay outside the tunnel. |
 | PersistentKeepalive | Disabled by default. Enabling it with an empty UI field uses `25`; the API accepts integers from `1` through `65535` and omits invalid values. It is emitted by WireGuard and WireSock configs. |
-| Custom I1 | A non-empty value is trimmed and must be at most 253 characters with no whitespace. AmneziaWG WireGuard uses it to generate a QUIC `I1` mask; WireSock uses it as `Id`. Empty or invalid input silently falls back to a bundled random mask/domain. |
+| Custom I1 | A non-empty value is trimmed and must be at most 253 characters with no whitespace. AmneziaWG WireGuard uses it to generate a QUIC `I1` mask; WireSock uses it as `Id`. An empty value falls back to a bundled random mask/domain; an invalid value is rejected with an error. |
 
 Example request against a local deployment:
 

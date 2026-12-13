@@ -79,8 +79,11 @@ npm install
 npm run dev          # dev-сервер на :3000
 npm run build        # production-сборка
 npm run start        # запуск production-сборки
-npm run lint
+npm run typecheck    # проверка типов
+npm test
 ```
+
+Свои endpoint, ограничение запросов и другие переменные окружения: [docs/CONFIGURATION.md](docs/CONFIGURATION.md). Выход через собственный зарубежный сервер: [docs/WARP-ON-VPS.md](docs/WARP-ON-VPS.md).
 
 ## ⚙️ Настройки генератора и API
 

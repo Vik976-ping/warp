@@ -4,6 +4,43 @@ import { Buffer } from 'buffer';
 const BASE_URL = 'https://api.cloudflareclient.com/v0i1909051800';
 const MASQUE_BASE_URL = 'https://api.cloudflareclient.com/v0a4471';
 
+/** Raised when Cloudflare's registration API is unreachable, slow or answers with an error. */
+export class UpstreamError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message);
+    this.name = 'UpstreamError';
+  }
+}
+
+const MAX_ATTEMPTS = 3;
+
+function timeoutMs(): number {
+  return Number(process.env.CF_API_TIMEOUT_MS) || 10_000;
+}
+
+function retryDelayMs(attempt: number): number {
+  const base = process.env.CF_API_RETRY_DELAY_MS !== undefined ? Number(process.env.CF_API_RETRY_DELAY_MS) : 300;
+  return Number.isFinite(base) ? base * 2 ** (attempt - 1) : 300;
+}
+
+/** fetch with a timeout and a few retries on network errors, HTTP 429 and 5xx. */
+async function cfFetch(url: string, init: RequestInit): Promise<Response> {
+  let last: UpstreamError | undefined;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs()) });
+      if (res.status !== 429 && res.status < 500) return res;
+      last = new UpstreamError(`HTTP ${res.status}`, res.status);
+    } catch (err) {
+      last = new UpstreamError(err instanceof Error ? err.message : 'network error');
+    }
+    if (attempt < MAX_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs(attempt)));
+    }
+  }
+  throw last ?? new UpstreamError('request failed');
+}
+
 const DEFAULT_HEADERS = {
   'User-Agent': 'okhttp/3.12.1',
   'Content-Type': 'application/json',
@@ -33,18 +70,18 @@ export async function registerClient(
     locale: 'en_US',
   };
 
-  const res = await fetch(`${BASE_URL}/reg`, {
+  const res = await cfFetch(`${BASE_URL}/reg`, {
     method: 'POST',
     headers: DEFAULT_HEADERS,
     body: JSON.stringify(body),
   });
 
-  if (!res.ok) throw new Error(`Registration failed: HTTP ${res.status}`);
+  if (!res.ok) throw new UpstreamError(`Registration failed: HTTP ${res.status}`, res.status);
 
   const data = (await res.json()) as CloudflareRegisterResponse;
 
   if (!data.result?.id || !data.result?.token) {
-    throw new Error('Invalid registration response');
+    throw new UpstreamError('Invalid registration response');
   }
 
   return { id: data.result.id, token: data.result.token };
@@ -54,18 +91,18 @@ export async function enableWarp(
   clientId: string,
   token: string
 ): Promise<CloudflareWarpResponse> {
-  const res = await fetch(`${BASE_URL}/reg/${clientId}`, {
+  const res = await cfFetch(`${BASE_URL}/reg/${clientId}`, {
     method: 'PATCH',
     headers: { ...DEFAULT_HEADERS, Authorization: `Bearer ${token}` },
     body: JSON.stringify({ warp_enabled: true }),
   });
 
-  if (!res.ok) throw new Error(`Enable WARP failed: HTTP ${res.status}`);
+  if (!res.ok) throw new UpstreamError(`Enable WARP failed: HTTP ${res.status}`, res.status);
 
   const data = (await res.json()) as CloudflareWarpResponse;
 
   if (!data.result?.config?.peers?.[0] || !data.result?.config?.interface) {
-    throw new Error('Invalid WARP config response');
+    throw new UpstreamError('Invalid WARP config response');
   }
 
   return data;
@@ -86,7 +123,7 @@ export async function registerMasqueClient(publicKey: string): Promise<MasqueReg
   });
 
   if (!initial.id || !initial.token) {
-    throw new Error('Invalid MASQUE registration response');
+    throw new UpstreamError('Invalid MASQUE registration response');
   }
 
   const enrolled = await masqueRequest(`reg/${initial.id}`, 'PATCH', initial.token, {
@@ -100,7 +137,7 @@ export async function registerMasqueClient(publicKey: string): Promise<MasqueReg
   const addresses = config?.interface?.addresses;
 
   if (!peer?.public_key || !addresses?.v4) {
-    throw new Error('Invalid MASQUE configuration response');
+    throw new UpstreamError('Invalid MASQUE configuration response');
   }
 
   return {
@@ -116,12 +153,12 @@ async function masqueRequest(
   token?: string,
   body?: Record<string, unknown>,
 ): Promise<any> {
-  const res = await fetch(`${MASQUE_BASE_URL}/${path}`, {
+  const res = await cfFetch(`${MASQUE_BASE_URL}/${path}`, {
     method,
     headers: token ? { ...MASQUE_HEADERS, Authorization: `Bearer ${token}` } : MASQUE_HEADERS,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error(`MASQUE registration failed: HTTP ${res.status}`);
+  if (!res.ok) throw new UpstreamError(`MASQUE registration failed: HTTP ${res.status}`, res.status);
   const data = await res.json();
   return data.result || data;
 }

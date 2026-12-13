@@ -7,6 +7,7 @@ import { buildXray } from '../lib/builders/xray';
 import { normalizeAwgOptions, normalizeMtu } from '../lib/awg';
 import nacl from 'tweetnacl';
 import { Buffer } from 'buffer';
+import { generateQR } from '../lib/qr-generator';
 
 // ---- Crypto ----
 
@@ -181,20 +182,6 @@ async function masqueRequest(path, method, token, body) {
 }
 function randomBytes(length) { const value = new Uint8Array(length); crypto.getRandomValues(value); return value; }
 
-// ---- QR ----
-
-async function generateQR(text) {
-  try {
-    const res = await fetch(`https://api.qrserver.com/v1/create-qr-code/?size=200x200&format=png&data=${encodeURIComponent(text)}`);
-    if (!res.ok) return '';
-    const buf = await res.arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-    return `data:image/png;base64,${btoa(binary)}`;
-  } catch { return ''; }
-}
-
 // ---- Builders ----
 
 const WARP_PUB = 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=';
@@ -316,7 +303,8 @@ export async function onRequestPost({ request }) {
 
     return json({ success: true, content: { configBase64: btoa(configText), qrCodeBase64, configFormat, fileName } });
   } catch (err) {
-    return json({ success: false, message: `Ошибка: ${err.message}` }, 500);
+    console.error('Generate error:', err);
+    return json({ success: false, message: 'Внутренняя ошибка сервера.' }, 500);
   }
 }
 
