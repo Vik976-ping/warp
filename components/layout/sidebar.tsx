@@ -52,7 +52,7 @@ function GitHubStars() {
 }
 
 export function Sidebar() {
-  const servers = ENDPOINTS.filter((e) => e.flag);
+  const servers = ENDPOINTS.filter((e) => e.flag && e.externalUrl);
 
   return (
     <aside className="flex flex-col gap-1.5 lg:bg-[var(--surface)] lg:rounded-[var(--radius-lg)] lg:p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">

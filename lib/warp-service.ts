@@ -1,7 +1,7 @@
 import type { ClashProtocol, ConfigFormat, BuildParams } from '@/types';
 import type { GenerateRequest, GenerateResult, CloudflareWarpResponse } from '@/types';
 import { generateKeyPair, generateMasqueKeyPair, toBase64 } from './crypto';
-import { registerClient, enableWarp, registerMasqueClient } from './cloudflare-client';
+import { registerClient, enableWarp, registerMasqueClient, UpstreamError } from './cloudflare-client';
 import { resolveAllowedIPs } from '@/config/services-loader';
 import { buildDnsLine, isCommunityDns, DEFAULT_DNS_ID } from '@/config/dns';
 import { buildConfig, buildConfigForQR } from './builders';
@@ -13,12 +13,25 @@ import { generateRandomMasqueEndpoint, generateRandomWireGuardEndpoint } from '.
 import { normalizeAwgOptions, normalizeMtu } from './awg';
 
 const MASQUE_DEFAULT_ENDPOINT = { server: '162.159.198.2', port: 443 };
-const MASQUE_DEFAULT_SNI = '4pda.to';
+const MASQUE_FALLBACK_SNI = '4pda.to';
+
+/** SNI used for MASQUE profiles; override with the MASQUE_SNI environment variable. */
+function masqueSni(): string {
+  return process.env.MASQUE_SNI?.trim() || MASQUE_FALLBACK_SNI;
+}
 
 export class WarpGenerationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'WarpGenerationError';
+  }
+}
+
+/** Cloudflare's registration API failed (maps to HTTP 502). */
+export class WarpUpstreamError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WarpUpstreamError';
   }
 }
 
@@ -54,7 +67,7 @@ export async function generateWarpConfig(req: GenerateRequest): Promise<Generate
         clientIPv6: registration.clientIPv6,
         server: endpoint.server,
         port: endpoint.port,
-        sni: MASQUE_DEFAULT_SNI,
+        sni: masqueSni(),
       };
     }
 
@@ -78,7 +91,11 @@ export async function generateWarpConfig(req: GenerateRequest): Promise<Generate
       fileName,
     };
   } catch (err) {
-    if (err instanceof WarpGenerationError) throw err;
+    if (err instanceof WarpGenerationError || err instanceof WarpUpstreamError) throw err;
+    if (err instanceof UpstreamError) {
+      console.error('Cloudflare WARP API error:', err.message);
+      throw new WarpUpstreamError('Сервис Cloudflare WARP временно недоступен. Повторите попытку позже.');
+    }
     const msg = err instanceof Error ? err.message : 'Unknown error';
     throw new WarpGenerationError(msg);
   }
@@ -94,6 +111,17 @@ function validate(req: GenerateRequest): void {
   if (!req.endpoint?.trim()) {
     throw new WarpGenerationError('Endpoint is required');
   }
+  if (!isValidEndpoint(req.endpoint)) {
+    throw new WarpGenerationError('Endpoint должен иметь вид host:port.');
+  }
+  if (req.selectedServices !== undefined &&
+      (!Array.isArray(req.selectedServices) || req.selectedServices.length > 200 ||
+       req.selectedServices.some((s) => typeof s !== 'string'))) {
+    throw new WarpGenerationError('Неверный список сервисов.');
+  }
+  if (req.dnsId !== undefined && req.dnsId !== null && typeof req.dnsId !== 'string') {
+    throw new WarpGenerationError('Неверный DNS-провайдер.');
+  }
   const validFormats: ConfigFormat[] = ['wireguard', 'throne', 'clash', 'nekoray', 'husi', 'karing', 'wiresock', 'xray'];
   if (!validFormats.includes(req.configFormat)) {
     throw new WarpGenerationError(`Unsupported format: ${req.configFormat}`);
@@ -101,6 +129,17 @@ function validate(req: GenerateRequest): void {
   if (req.clashProtocol && !['awg', 'masque', 'awg_masque'].includes(req.clashProtocol)) {
     throw new WarpGenerationError(`Unsupported Clash protocol: ${req.clashProtocol}`);
   }
+}
+
+const ENDPOINT_RE = /^(?:\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?):(\d{1,5})$/i;
+
+/** host:port, where host is a domain, an IPv4 address or a bracketed IPv6 address. */
+function isValidEndpoint(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const match = ENDPOINT_RE.exec(value);
+  if (!match) return false;
+  const port = Number(match[1]);
+  return port >= 1 && port <= 65535;
 }
 
 async function createBuildParams(req: GenerateRequest, clashProtocol: ClashProtocol): Promise<BuildParams> {
